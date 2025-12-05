@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Game Sederhana — Hindari Block</title>
+  <style>
+    :root{--bg:#0f172a;--panel:#0b1220;--accent:#06b6d4;--danger:#ef4444;color-scheme:dark}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,var(--bg),#020617);padding:20px}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:12px;padding:18px;box-shadow:0 8px 30px rgba(2,6,23,0.7);width:100%;max-width:720px}
+    h1{margin:0 0 8px 0;font-size:18px;color:#e6eef8}
+    p{margin:0 0 12px 0;color:#9fb0c8;font-size:13px}
+    #gameCanvas{background:#071025;display:block;border-radius:8px;width:100%;height:420px}
+    .hud{display:flex;gap:12px;align-items:center;margin-top:10px}
+    .badge{background:#06111a;padding:8px 12px;border-radius:999px;color:#bfeafb;font-weight:600}
+    .controls{margin-left:auto;display:flex;gap:8px}
+    button{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 12px;border-radius:8px;color:#cfeeff;cursor:pointer}
+    button.primary{background:var(--accent);color:#002428;border:0}
+    .hint{font-size:12px;color:#9fb0c8;margin-top:8px}
+    /* mobile touch buttons */
+    .touch-controls{display:none;gap:8px;margin-top:10px}
+    .touch-btn{padding:12px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.02);color:#cfeeff;font-weight:700}
+    @media (max-width:520px){
+      #gameCanvas{height:320px}
+      .touch-controls{display:flex}
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Hindari Block — Game Sederhana</h1>
+    <p>Kontrol: ← / → atau A / D. Sentuh tombol di layar jika pakai HP. Tujuan: bertahan selama mungkin dan kumpulkan skor.</p>
+
+    <canvas id="gameCanvas" width="720" height="420"></canvas>
+
+    <div class="hud">
+      <div class="badge">Skor: <span id="score">0</span></div>
+      <div class="badge">Nyawa: <span id="lives">3</span></div>
+
+      <div class="controls">
+        <button id="pauseBtn">Jeda</button>
+        <button id="restartBtn" class="primary">Mulai Ulang</button>
+      </div>
+    </div>
+
+    <div class="touch-controls">
+      <button class="touch-btn" id="leftTouch">◀</button>
+      <button class="touch-btn" id="rightTouch">▶</button>
+    </div>
+
+    <div class="hint">Tip: setiap beberapa detik kecepatan sedikit meningkat — waspada!</div>
+  </div>
+
+  <script>
+  /*
+    Game: Hindari Block
+    - Single-file HTML + Canvas
+    - Simple mechanics: bergerak kiri/kanan, objek jatuh
+    - Collision detection dasar
+    - Score berdasarkan waktu bertahan + setiap objek terlewati
+  */
+
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  // Scale canvas for high-DPI displays
+  function resizeCanvas(){
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(canvas.clientWidth * ratio);
+    canvas.height = Math.floor(canvas.clientHeight * ratio);
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // Game state
+  let playing = false;
+  let paused = false;
+  let score = 0;
+  let lives = 3;
+
+  const player = {
+    x: 360,
+    y: 360,
+    w: 48,
+    h: 12,
+    speed: 6
+  };
+
+  const obstacles = [];
+  let spawnTimer = 0;
+  let spawnInterval = 80; // frames
+  let gravitySpeed = 2.0;
+  let frame = 0;
+
+  // UI refs
+  const scoreEl = document.getElementById('score');
+  const livesEl = document.getElementById('lives');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  function startGame(){
+    // reset
+    score = 0; lives = 3; obstacles.length = 0; spawnTimer = 0; spawnInterval = 80; gravitySpeed = 2; frame = 0;
+    player.x = canvas.clientWidth/2 - player.w/2;
+    playing = true; paused = false;
+    updateUI();
+  }
+
+  function updateUI(){
+    scoreEl.textContent = Math.floor(score);
+    livesEl.textContent = lives;
+    pauseBtn.textContent = paused ? 'Lanjut' : 'Jeda';
+  }
+
+  // Controls
+  const keys = {};
+  window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if(!playing && (e.key===' ' || e.key==='Enter')) startGame(); });
+  window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  // Touch controls
+  document.getElementById('leftTouch').addEventListener('touchstart', e=>{ e.preventDefault(); keys['arrowleft']=true; keys['a']=true; });
+  document.getElementById('leftTouch').addEventListener('touchend', e=>{ e.preventDefault(); keys['arrowleft']=false; keys['a']=false; });
+  document.getElementById('rightTouch').addEventListener('touchstart', e=>{ e.preventDefault(); keys['arrowright']=true; keys['d']=true; });
+  document.getElementById('rightTouch').addEventListener('touchend', e=>{ e.preventDefault(); keys['arrowright']=false; keys['d']=false; });
+
+  pauseBtn.addEventListener('click', ()=>{ if(!playing) return; paused = !paused; updateUI(); });
+  restartBtn.addEventListener('click', ()=> startGame());
+
+  function spawnObstacle(){
+    const width = 24 + Math.random()*56;
+    const x = Math.random()*(canvas.clientWidth - width - 8) + 4;
+    obstacles.push({x, y:-20, w: width, h: 18 + Math.random()*22, speed: gravitySpeed + Math.random()*1.5});
+  }
+
+  function rectsOverlap(a,b){
+    return !(a.x + a.w < b.x || a.x > b.x + b.w || a.y + a.h < b.y || a.y > b.y + b.h);
+  }
+
+  function update(){
+    if(!playing || paused) return;
+    frame++;
+
+    // Speed increases slowly every 600 frames (~10s at 60fps)
+    if(frame % 600 === 0){ gravitySpeed += 0.4; if(spawnInterval>30) spawnInterval -= 6; }
+
+    // Movement
+    if(keys['arrowleft'] || keys['a']) player.x -= player.speed;
+    if(keys['arrowright'] || keys['d']) player.x += player.speed;
+    // keep inside
+    player.x = Math.max(4, Math.min(player.x, canvas.clientWidth - player.w - 4));
+
+    // spawn
+    spawnTimer++;
+    if(spawnTimer >= spawnInterval){ spawnTimer = 0; spawnObstacle(); }
+
+    // update obstacles
+    for(let i=obstacles.length-1;i>=0;i--){
+      const o = obstacles[i];
+      o.y += o.speed;
+      // passed
+      if(o.y > canvas.clientHeight + 40){ obstacles.splice(i,1); score += 1; updateUI(); continue; }
+      // collision
+      const playerRect = {x: player.x, y: player.y, w: player.w, h: player.h};
+      if(rectsOverlap(playerRect, o)){
+        // lose a life and remove obstacle
+        obstacles.splice(i,1);
+        lives -= 1;
+        updateUI();
+        if(lives <= 0){ playing = false; showGameOver(); }
+      }
+    }
+
+    // score grows slowly over time
+    score += 0.02;
+    updateUI();
+  }
+
+  function draw(){
+    // background
+    const w = canvas.clientWidth; const h = canvas.clientHeight;
+    ctx.clearRect(0,0,w,h);
+
+    // decorative gradient
+    const g = ctx.createLinearGradient(0,0,0,h);
+    g.addColorStop(0,'rgba(6,12,24,0.6)'); g.addColorStop(1,'rgba(2,6,16,0.95)');
+    ctx.fillStyle = g; ctx.fillRect(0,0,w,h);
+
+    // player
+    ctx.fillStyle = '#06b6d4';
+    ctx.fillRect(player.x, player.y, player.w, player.h);
+    // player shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(player.x+6, player.y+8, player.w-12, 4);
+
+    // obstacles
+    for(const o of obstacles){
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(o.x, o.y, o.w, o.h);
+      // small highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(o.x+4, o.y+4, Math.max(6,o.w-8), 3);
+    }
+
+    // HUD overlay (transparent)
+    ctx.fillStyle = 'rgba(255,255,255,0.02)';
+    ctx.fillRect(6,6,120,36);
+
+    ctx.fillStyle = '#bfeafb'; ctx.font = '14px Inter, system-ui';
+    ctx.fillText('Skor: ' + Math.floor(score), 12, 28);
+
+    if(!playing){
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0,0,w,h);
+      ctx.fillStyle = '#e6eef8'; ctx.font = '28px Inter, system-ui'; ctx.textAlign = 'center';
+      ctx.fillText('Tekan Mulai Ulang untuk bermain', w/2, h/2 - 8);
+      ctx.textAlign = 'start';
+    }
+
+    if(paused && playing){
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0,0,w,h);
+      ctx.fillStyle = '#ffd9b3'; ctx.font = '24px Inter, system-ui'; ctx.textAlign = 'center';
+      ctx.fillText('PAUSE', w/2, h/2);
+      ctx.textAlign = 'start';
+    }
+  }
+
+  function loop(){
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  function showGameOver(){
+    // simple browser alert + pause
+    setTimeout(()=>{
+      alert('Game Over\nSkor: ' + Math.floor(score) + '\nTekan "Mulai Ulang" untuk coba lagi.');
+    }, 100);
+  }
+
+  // Initialize places
+  player.x = canvas.clientWidth/2 - player.w/2;
+  player.y = canvas.clientHeight - player.h - 16;
+  updateUI();
+
+  // start automatically on load? no — wait for user action
+  // but make a small demo spawn so canvas isn't empty
+  spawnObstacle(); spawnObstacle();
+  </script>
+</body>
+</html>
